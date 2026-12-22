@@ -1,0 +1,311 @@
+{
+  "source_file": "recoder_synthetic_health_survey.csv",
+  "mappings": [
+    {
+      "column": "sex",
+      "comment": "This is just a test data",
+      "rules": [
+        {
+          "original_value": " fem ale ",
+          "recoded_value": "f"
+        },
+        {
+          "original_value": " man ",
+          "recoded_value": "m"
+        },
+        {
+          "original_value": "F",
+          "recoded_value": "f"
+        },
+        {
+          "original_value": "Female",
+          "recoded_value": "f"
+        },
+        {
+          "original_value": "female",
+          "recoded_value": "f"
+        },
+        {
+          "original_value": "FEMALE",
+          "recoded_value": "f"
+        },
+        {
+          "original_value": "M",
+          "recoded_value": "m"
+        },
+        {
+          "original_value": "Male",
+          "recoded_value": "m"
+        },
+        {
+          "original_value": "male",
+          "recoded_value": "m"
+        },
+        {
+          "original_value": "MALE",
+          "recoded_value": "m"
+        },
+        {
+          "original_value": "Woman",
+          "recoded_value": "w"
+        }
+      ]
+    },
+    {
+      "column": "state",
+      "comment": "This is testing",
+      "rules": [
+        {
+          "original_value": " ",
+          "recoded_value": null
+        },
+        {
+          "original_value": "  ",
+          "recoded_value": null
+        },
+        {
+          "original_value": null,
+          "recoded_value": null
+        },
+        {
+          "original_value": "FCT",
+          "recoded_value": "fct"
+        },
+        {
+          "original_value": "Jigawa",
+          "recoded_value": "jigawa"
+        },
+        {
+          "original_value": "Kaduna",
+          "recoded_value": "kaduna"
+        },
+        {
+          "original_value": "Kano",
+          "recoded_value": "kano"
+        },
+        {
+          "original_value": "Katsina",
+          "recoded_value": "nastina"
+        },
+        {
+          "original_value": "N/A",
+          "recoded_value": null
+        },
+        {
+          "original_value": "NA",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Niger",
+          "recoded_value": "niger"
+        },
+        {
+          "original_value": "Plateau",
+          "recoded_value": "plateau"
+        },
+        {
+          "original_value": "Sokoto",
+          "recoded_value": "sokoto"
+        },
+        {
+          "original_value": "unknown",
+          "recoded_value": null
+        }
+      ]
+    },
+    {
+      "column": "lga",
+      "comment": null,
+      "rules": [
+        {
+          "original_value": " ",
+          "recoded_value": null
+        },
+        {
+          "original_value": "  ",
+          "recoded_value": null
+        },
+        {
+          "original_value": null,
+          "recoded_value": null
+        },
+        {
+          "original_value": "Abuja Municipal",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Barkin Ladi",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Bassa",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Bida",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Birnin Kudu",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Bodinga",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Bosso",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Bwari",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Chanchaga",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Chikun",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Dala",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Daura",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Dutse",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Dutsin-Ma",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Fagge",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Funtua",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Gumel",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Gwagwalada",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Gwale",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Hadejia",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Igabi",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Jos North",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Jos South",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Kaduna North",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Kaduna South",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Kano Municipal",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Katsina",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Kazaure",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Kontagora",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Kuje",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Kwali",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Malumfashi",
+          "recoded_value": null
+        },
+        {
+          "original_value": "N/A",
+          "recoded_value": null
+        },
+        {
+          "original_value": "NA",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Nassarawa",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Pankshin",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Sokoto North",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Sokoto South",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Suleja",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Tambuwal",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Tarauni",
+          "recoded_value": null
+        },
+        {
+          "original_value": "unknown",
+          "recoded_value": null
+        },
+        {
+          "original_value": "Wamakko",
+          "recoded_value": "wamakko"
+        },
+        {
+          "original_value": "Zaria",
+          "recoded_value": "zaria"
+        }
+      ]
+    }
+  ]
+}
