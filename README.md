@@ -1,6 +1,6 @@
 # Recoder
 
-Recoder is a desktop app for inspecting survey and research datasets, creating reproducible recoding rules, and exporting a processed copy. It helps analysts review columns and distinct values, record decisions, and reuse mapping rules in downstream workflows. Dataset processing happens locally on your computer.
+Recoder is a desktop app for inspecting survey and research datasets, creating reproducible recoding rules, and exporting a processed copy. It helps analysts review columns and distinct values, record decisions, and reuse mapping rules in downstream workflows. Dataset processing happens locally on your computer. It speeds up your workflow wether you use R, Python, Excel, Sheet, or PowerBI, etc
 
 ## Features
 
@@ -60,3 +60,4 @@ Download `Recoder.exe` from the [latest GitHub Release](https://github.com/talk2
 ## License
 
 See [LICENSE](LICENSE).
+
