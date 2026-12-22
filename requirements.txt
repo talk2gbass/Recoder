@@ -1,0 +1,6 @@
+# Desktop UI framework. The Essentials distribution includes the Qt Widgets API
+# used by this project without downloading unrelated optional add-ons.
+PySide6-Essentials>=6.8,<7
+pandas>=2.2,<3
+openpyxl>=3.1,<4
+
