@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QPoint, QSize, QItemSelectionModel, QPropertyAnimation
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -13,17 +14,113 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
+    QMenu,
+    QMessageBox,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
+    QApplication,
 )
 
 from app.data.value_inspector import ValueFrequency
 from app.mapping.models import MappingEntry, validate_mappings
+
+
+class _FillHandle(QPushButton):
+    """Small drag grip that repeats a mapping down the visible table rows."""
+
+    def __init__(self, table: QTableWidget, row: int, fill, preview, *, blank: bool = False) -> None:
+        super().__init__("⋮", table)
+        self.setObjectName("mappingFillHandle")
+        self._table = table
+        self._row = row
+        self._fill = fill
+        self._preview = preview
+        self._blank = blank
+        self._dragging = False
+        self.setFixedSize(18, 26)
+        self.setToolTip("Drag down to fill this value through consecutive rows")
+        self.setCursor(Qt.CursorShape.SizeVerCursor)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._dragging = True
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._dragging:
+            point = self._table.viewport().mapFromGlobal(event.globalPosition().toPoint())
+            target_row = self._table.rowAt(point.y())
+            if target_row >= 0:
+                self._preview(self._row, target_row, blank=self._blank)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if not self._dragging or event.button() != Qt.MouseButton.LeftButton:
+            super().mouseReleaseEvent(event)
+            return
+        self._dragging = False
+        point = self._table.viewport().mapFromGlobal(event.globalPosition().toPoint())
+        target_row = self._table.rowAt(point.y())
+        self._preview(self._row, self._row, blank=self._blank)
+        if target_row >= 0:
+            self._fill(self._row, target_row, blank=self._blank)
+        event.accept()
+
+
+class _BlankDragCheckBox(QCheckBox):
+    """Allow dragging directly from a blank-conversion checkbox to fill rows."""
+
+    def __init__(self, table: QTableWidget, row: int, fill, preview) -> None:
+        super().__init__()
+        self._table = table
+        self._row = row
+        self._fill = fill
+        self._preview = preview
+        self._dragging = False
+        self._press_global = None
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_global = event.globalPosition().toPoint()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._press_global is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            if (event.globalPosition().toPoint() - self._press_global).manhattanLength() >= QApplication.startDragDistance():
+                self._dragging = True
+            if self._dragging:
+                point = self._table.viewport().mapFromGlobal(event.globalPosition().toPoint())
+                target_row = self._table.rowAt(point.y())
+                if target_row >= 0:
+                    self._preview(self._row, target_row, blank=True)
+                event.accept()
+                return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._dragging and event.button() == Qt.MouseButton.LeftButton:
+            point = self._table.viewport().mapFromGlobal(event.globalPosition().toPoint())
+            target_row = self._table.rowAt(point.y())
+            self._preview(self._row, self._row, blank=True)
+            self._dragging = False
+            self._press_global = None
+            self.setDown(False)
+            if target_row >= 0:
+                self._fill(self._row, target_row, blank=True)
+            event.accept()
+            return
+        self._press_global = None
+        super().mouseReleaseEvent(event)
 
 
 class MappingEditor(QWidget):
@@ -35,6 +132,11 @@ class MappingEditor(QWidget):
         self._drafts: dict[str, list[MappingEntry]] = {}
         self._displayed_column: str | None = None
         self._comments: dict[str, str] = {}
+        self._comment_drafts: dict[str, str] = {}
+        self._comment_dialogs: dict[str, QDialog] = {}
+        self._comment_editors: dict[str, QPlainTextEdit] = {}
+        self._fill_preview_frame: QFrame | None = None
+        self._fill_preview_animation: QPropertyAnimation | None = None
         self._undo_history: list[dict[str, list[MappingEntry]]] = []
         self._redo_history: list[dict[str, list[MappingEntry]]] = []
         self._build_ui()
@@ -45,12 +147,6 @@ class MappingEditor(QWidget):
         layout.setSpacing(7)
 
         self.back_button = QPushButton("Back to Value Inspection")
-        guidance = QLabel(
-            "Enter a new value for each original value, or tick ‘Convert to blank’. "
-            "An untouched empty field remains unfinished and will be reported."
-        )
-        guidance.setWordWrap(True)
-
         comment_panel = QFrame()
         comment_panel.setObjectName("columnCommentPanel")
         comment_layout = QHBoxLayout(comment_panel)
@@ -72,17 +168,23 @@ class MappingEditor(QWidget):
         self.comment_button.clicked.connect(self._edit_comment)
         self.comment_button.setEnabled(False)
         comment_layout.addLayout(comment_text_layout, 1)
+        self.focus_button = QPushButton("⛶ Focus workspace")
+        self.focus_button.setToolTip("Hide surrounding panels and expand the mapping table.")
+        comment_layout.addWidget(self.focus_button)
         comment_layout.addWidget(self.comment_button)
 
         self.column_list = QListWidget()
-        self.column_list.setMinimumWidth(180)
-        self.column_list.currentTextChanged.connect(self._show_column)
+        self.column_list.setObjectName("mappingColumnList")
+        self.column_list.setMinimumWidth(145)
+        self.column_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.column_list.currentRowChanged.connect(self._show_row)
         column_panel = QWidget()
         column_layout = QVBoxLayout(column_panel)
         column_layout.setContentsMargins(0, 0, 0, 0)
         column_layout.setSpacing(6)
         column_label = QLabel("Columns being recoded")
         column_label.setObjectName("sectionLabel")
+        column_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         column_layout.addWidget(column_label)
         column_layout.addWidget(self.column_list, 1)
         self.mapping_table = QTableWidget(0, 4)
@@ -99,7 +201,20 @@ class MappingEditor(QWidget):
             Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter
         )
         self.mapping_table.verticalHeader().setVisible(False)
+        self.mapping_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.mapping_table.setAlternatingRowColors(True)
+        self.mapping_table.setShowGrid(True)
+        self.mapping_table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.mapping_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectItems)
+        self.mapping_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.mapping_table.customContextMenuRequested.connect(self._copy_context_menu)
+        self.mapping_table.horizontalHeader().setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.mapping_table.horizontalHeader().customContextMenuRequested.connect(
+            self._copy_header_context_menu
+        )
+        self._copy_shortcut = QShortcut(QKeySequence.StandardKey.Copy, self.mapping_table)
+        self._copy_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._copy_shortcut.activated.connect(self._copy_selected_cells)
         self.mapping_table.setColumnWidth(0, 260)
         self.mapping_table.setColumnWidth(1, 100)
         self.mapping_table.setColumnWidth(2, 280)
@@ -110,7 +225,8 @@ class MappingEditor(QWidget):
         splitter.addWidget(self.mapping_table)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([220, 700])
+        self.splitter = splitter
+        splitter.setSizes([155, 1050])
 
         buttons = QHBoxLayout()
         self.undo_button = QPushButton("Undo")
@@ -129,10 +245,10 @@ class MappingEditor(QWidget):
         buttons.addStretch()
         buttons.addWidget(self.continue_button)
 
-        self.summary = QLabel("Complete all mappings before previewing.")
+        self.summary = QLabel("Empty replacement fields keep the original value.")
         self.summary.setObjectName("selectionSummary")
+        self.summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
-        layout.addWidget(guidance)
         layout.addWidget(comment_panel)
         layout.addWidget(splitter, 1)
         layout.addLayout(buttons)
@@ -150,12 +266,14 @@ class MappingEditor(QWidget):
         }
         self._displayed_column = None
         self._comments.clear()
+        self._comment_drafts.clear()
         self._undo_history.clear()
         self._redo_history.clear()
         self._update_history_buttons()
         self.column_list.blockSignals(True)
         self.column_list.clear()
-        self.column_list.addItems(values_by_column.keys())
+        for column in values_by_column:
+            self._add_column_item(column)
         self.column_list.setCurrentRow(0)
         self.column_list.blockSignals(False)
         self.continue_button.setEnabled(False)
@@ -171,33 +289,224 @@ class MappingEditor(QWidget):
         self._store_displayed_column()
         if not column:
             current_item = self.column_list.currentItem()
-            column = current_item.text() if current_item else ""
+            column = current_item.data(Qt.ItemDataRole.UserRole) if current_item else ""
         entries = self._drafts.get(column, [])
         self.mapping_table.setRowCount(len(entries))
         for row, entry in enumerate(entries):
-            self.mapping_table.setItem(row, 0, QTableWidgetItem(entry.source_display))
+            source_label = QLabel(entry.source_display)
+            source_label.setMargin(8)
+            source_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+                | Qt.TextInteractionFlag.TextSelectableByKeyboard
+            )
+            source_label.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            source_label.customContextMenuRequested.connect(
+                lambda pos, label=source_label: self._label_copy_menu(label, pos)
+            )
+            self.mapping_table.setCellWidget(row, 0, source_label)
             count = self._values_by_column[column][row].count
-            count_item = QTableWidgetItem(f"{count:,}")
-            count_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.mapping_table.setItem(row, 1, count_item)
+            count_label = QLabel(f"{count:,}")
+            count_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            count_label.setMargin(8)
+            count_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            count_label.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            count_label.customContextMenuRequested.connect(
+                lambda pos, label=count_label: self._label_copy_menu(label, pos)
+            )
+            self.mapping_table.setCellWidget(row, 1, count_label)
             field = QLineEdit(entry.destination)
-            field.setPlaceholderText("Enter replacement")
-            blank_box = QCheckBox()
+            field.setObjectName("mappingDestination")
+            field.setPlaceholderText("Leave empty to keep original")
+            blank_box = _BlankDragCheckBox(
+                self.mapping_table, row, self._fill_rows, self._preview_fill
+            )
             blank_box.setChecked(entry.convert_to_blank)
             field.setEnabled(not entry.convert_to_blank)
             blank_box.toggled.connect(field.setDisabled)
             field.textEdited.connect(lambda text, active_row=row: self._change_destination(active_row, text))
             blank_box.toggled.connect(lambda checked, active_row=row: self._change_blank(active_row, checked))
-            self.mapping_table.setCellWidget(row, 2, field)
+            destination_cell = QWidget()
+            destination_layout = QHBoxLayout(destination_cell)
+            destination_layout.setContentsMargins(0, 0, 2, 0)
+            destination_layout.setSpacing(2)
+            destination_layout.addWidget(field, 1)
+            destination_layout.addWidget(
+                _FillHandle(self.mapping_table, row, self._fill_rows, self._preview_fill)
+            )
+            self.mapping_table.setCellWidget(row, 2, destination_cell)
+            self.mapping_table.setRowHeight(row, 44)
             blank_cell = QWidget()
             blank_layout = QHBoxLayout(blank_cell)
             blank_layout.setContentsMargins(0, 0, 0, 0)
             blank_layout.addStretch(1)
             blank_layout.addWidget(blank_box)
             blank_layout.addStretch(1)
+            blank_layout.addWidget(
+                _FillHandle(
+                    self.mapping_table, row, self._fill_rows, self._preview_fill, blank=True
+                )
+            )
             self.mapping_table.setCellWidget(row, 3, blank_cell)
         self._displayed_column = column or None
         self._update_comment_panel(column)
+
+    def _show_row(self, row: int) -> None:
+        item = self.column_list.item(row) if row >= 0 else None
+        self._show_column(item.data(Qt.ItemDataRole.UserRole) if item else "")
+
+    def _add_column_item(self, column: str) -> None:
+        item = QListWidgetItem()
+        item.setData(Qt.ItemDataRole.UserRole, column)
+        self.column_list.addItem(item)
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(2, 1, 3, 1)
+        row_layout.setSpacing(5)
+        remove_button = QPushButton("▸")
+        remove_button.setObjectName("removeMappedColumn")
+        remove_button.setToolTip(f"Remove {column} from mapping")
+        remove_button.setFixedSize(24, 23)
+        remove_button.clicked.connect(lambda _checked=False, name=column: self._confirm_remove_column(name))
+        name_label = QLabel(column)
+        name_label.setMinimumWidth(0)
+        name_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        row_layout.addWidget(remove_button)
+        row_layout.addWidget(name_label, 1)
+        row.setFixedHeight(31)
+        item.setSizeHint(QSize(180, 31))
+        self.column_list.setItemWidget(item, row)
+
+    def _confirm_remove_column(self, column: str) -> None:
+        dialog = QMessageBox(self)
+        dialog.setIcon(QMessageBox.Icon.Question)
+        dialog.setWindowTitle("Remove column from mapping?")
+        dialog.setText(f"Remove column from mapping?\n\n{column}")
+        dialog.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        dialog.setDefaultButton(QMessageBox.StandardButton.No)
+        dialog.setStyleSheet(
+            "QMessageBox { background: #ffffff; color: #24364b; }"
+            "QMessageBox QLabel { background: transparent; color: #24364b; font-size: 13px; }"
+            "QMessageBox QPushButton { background: #ffffff; color: #24364b; "
+            "border: 1px solid #cbd7e4; border-radius: 6px; padding: 7px 16px; min-width: 60px; }"
+            "QMessageBox QPushButton:hover { background: #eef5fb; border-color: #9db8d3; }"
+        )
+        answer = dialog.exec()
+        if answer == QMessageBox.StandardButton.Yes:
+            self._remove_column(column)
+
+    def _remove_column(self, column: str) -> None:
+        if column not in self._drafts:
+            return
+        self._store_displayed_column()
+        self._save_undo_state()
+        row = next(
+            (
+                i
+                for i in range(self.column_list.count())
+                if self.column_list.item(i).data(Qt.ItemDataRole.UserRole) == column
+            ),
+            -1,
+        )
+        if row >= 0:
+            self.column_list.takeItem(row)
+        self._drafts.pop(column, None)
+        self._displayed_column = None
+        next_item = self.column_list.currentItem()
+        self._show_column(
+            next_item.data(Qt.ItemDataRole.UserRole) if next_item else ""
+        )
+        self._validate()
+
+    def _copy_context_menu(self, position: QPoint) -> None:
+        if self.mapping_table.itemAt(position) is not None:
+            from PySide6.QtWidgets import QMenu
+            index = self.mapping_table.indexAt(position)
+            if index.isValid() and index not in self.mapping_table.selectedIndexes():
+                self.mapping_table.clearSelection()
+                self.mapping_table.setCurrentCell(index.row(), index.column())
+                self.mapping_table.selectionModel().select(
+                    index, QItemSelectionModel.SelectionFlag.Select
+                )
+            menu = QMenu(self.mapping_table)
+            action = menu.addAction("Copy selected text")
+            action.triggered.connect(self._copy_selected_cells)
+            menu.exec(self.mapping_table.viewport().mapToGlobal(position))
+
+    def _copy_header_context_menu(self, position: QPoint) -> None:
+        from PySide6.QtWidgets import QApplication, QMenu
+        header = self.mapping_table.horizontalHeader()
+        section = header.logicalIndexAt(position)
+        if section < 0:
+            return
+        menu = QMenu(header)
+        action = menu.addAction("Copy header text")
+        action.triggered.connect(
+            lambda: QApplication.clipboard().setText(self.mapping_table.horizontalHeaderItem(section).text())
+        )
+        menu.exec(header.mapToGlobal(position))
+
+    def _label_copy_menu(self, label: QLabel, position: QPoint) -> None:
+        menu = QMenu(label)
+        action = menu.addAction("Copy text")
+        action.triggered.connect(lambda: QApplication.clipboard().setText(label.text()))
+        menu.exec(label.mapToGlobal(position))
+
+    def _copy_selected_cells(self) -> None:
+        selected = self.mapping_table.selectedIndexes()
+        if not selected:
+            return
+        rows = sorted({index.row() for index in selected})
+        columns = sorted({index.column() for index in selected})
+        parts = []
+        for row in rows:
+            values = []
+            for column in columns:
+                if not self.mapping_table.model().index(row, column).isValid():
+                    values.append("")
+                elif column in (0, 1):
+                    widget = self.mapping_table.cellWidget(row, column)
+                    item = self.mapping_table.item(row, column)
+                    values.append(widget.text() if isinstance(widget, QLabel) else (item.text() if item else ""))
+                else:
+                    widget = self.mapping_table.cellWidget(row, column)
+                    field = widget.findChild(QLineEdit) if widget else None
+                    checkbox = widget.findChild(QCheckBox) if widget else None
+                    values.append(field.text() if field else ("Yes" if checkbox and checkbox.isChecked() else "No" if checkbox else ""))
+            parts.append("\t".join(values))
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText("\n".join(parts))
+
+    def _preview_fill(self, source_row: int, target_row: int, *, blank: bool) -> None:
+        if target_row == source_row:
+            if self._fill_preview_frame is not None:
+                self._fill_preview_frame.hide()
+            return
+        column = 3 if blank else 2
+        top, bottom = sorted((source_row, target_row))
+        first = self.mapping_table.visualRect(self.mapping_table.model().index(top, column))
+        last = self.mapping_table.visualRect(self.mapping_table.model().index(bottom, column))
+        rect = first.united(last).adjusted(1, 1, -1, -1)
+        created = self._fill_preview_frame is None
+        if created:
+            self._fill_preview_frame = QFrame(self.mapping_table.viewport())
+            self._fill_preview_frame.setObjectName("mappingFillPreview")
+            self._fill_preview_frame.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._fill_preview_frame.setGeometry(rect)
+        self._fill_preview_frame.show()
+        self._fill_preview_frame.raise_()
+        if created:
+            return
+        if self._fill_preview_animation is None:
+            self._fill_preview_animation = QPropertyAnimation(
+                self._fill_preview_frame, b"geometry", self
+            )
+            self._fill_preview_animation.setDuration(90)
+        self._fill_preview_animation.stop()
+        self._fill_preview_animation.setStartValue(self._fill_preview_frame.geometry())
+        self._fill_preview_animation.setEndValue(rect)
+        self._fill_preview_animation.start()
 
     def _update_comment_panel(self, column: str) -> None:
         comment = self._comments.get(column)
@@ -228,9 +537,21 @@ class MappingEditor(QWidget):
         if column is None:
             return
 
+        existing = self._comment_dialogs.get(column)
+        if existing is not None:
+            existing.show()
+            existing.raise_()
+            existing.activateWindow()
+            return
+
         dialog = QDialog(self)
         dialog.setWindowTitle("Column comment")
         dialog.setMinimumWidth(520)
+        dialog.setModal(False)
+        dialog.setStyleSheet(
+            "QDialog { background: #ffffff; color: #24364b; }"
+            "QDialog QLabel { background: transparent; color: #24364b; }"
+        )
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(20, 18, 20, 16)
         layout.setSpacing(10)
@@ -241,7 +562,7 @@ class MappingEditor(QWidget):
         editor.setPlaceholderText(
             "Why is this column being recoded this way? This note will travel with the mapping export."
         )
-        editor.setPlainText(self._comments.get(column, ""))
+        editor.setPlainText(self._comment_drafts.get(column, self._comments.get(column, "")))
         editor.setMinimumHeight(130)
 
         counter = QLabel()
@@ -257,6 +578,10 @@ class MappingEditor(QWidget):
             counter.setText(f"{length:,} / 500 characters")
             save_button.setEnabled(0 < length <= 500)
 
+        self._comment_dialogs[column] = dialog
+        self._comment_editors[column] = editor
+        editor.textChanged.connect(lambda: self._remember_comment_draft(column, editor))
+
         editor.textChanged.connect(update_counter)
         update_counter()
 
@@ -271,22 +596,35 @@ class MappingEditor(QWidget):
         layout.addWidget(counter, 0, Qt.AlignmentFlag.AlignRight)
         layout.addLayout(buttons)
 
-        save_button.clicked.connect(dialog.accept)
-        cancel_button.clicked.connect(dialog.reject)
-        clear_button.clicked.connect(lambda: dialog.done(2))
-
-        result = dialog.exec()
-        if result == 2:
-            self._comments.pop(column, None)
-        elif result == QDialog.DialogCode.Accepted:
+        def save_comment() -> None:
             comment = editor.toPlainText().strip()
-            if comment:
-                self._comments[column] = comment
-            else:
-                self._comments.pop(column, None)
+            if not comment or len(comment) > 500:
+                return
+            self._comments[column] = comment
+            self._comment_drafts.pop(column, None)
+            self._update_comment_panel(column)
+            dialog.hide()
+
+        def clear_comment() -> None:
+            self._comments.pop(column, None)
+            self._comment_drafts.pop(column, None)
+            editor.clear()
+            self._update_comment_panel(column)
+            dialog.hide()
+
+        save_button.clicked.connect(save_comment)
+        cancel_button.clicked.connect(dialog.hide)
+        clear_button.clicked.connect(clear_comment)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _remember_comment_draft(self, column: str, editor: QPlainTextEdit) -> None:
+        text = editor.toPlainText()
+        if text:
+            self._comment_drafts[column] = text
         else:
-            return
-        self._update_comment_panel(column)
+            self._comment_drafts.pop(column, None)
 
     def _store_displayed_column(self) -> None:
         """Save edits using the column the visible table actually represents."""
@@ -297,14 +635,15 @@ class MappingEditor(QWidget):
             return
         updated: list[MappingEntry] = []
         for row, previous in enumerate(self._drafts[column]):
-            field = self.mapping_table.cellWidget(row, 2)
+            cell = self.mapping_table.cellWidget(row, 2)
+            field = cell.findChild(QLineEdit) if cell else None
             blank_cell = self.mapping_table.cellWidget(row, 3)
             blank_box = blank_cell.findChild(QCheckBox) if blank_cell else None
             updated.append(
                 MappingEntry(
                     previous.source_value,
                     previous.source_display,
-                    field.text() if isinstance(field, QLineEdit) else "",
+                    field.text() if field is not None else "",
                     blank_box.isChecked() if isinstance(blank_box, QCheckBox) else False,
                     previous.source_is_blank,
                 )
@@ -341,6 +680,28 @@ class MappingEditor(QWidget):
             previous.source_is_blank,
         )
 
+    def _fill_rows(self, source_row: int, target_row: int, *, blank: bool) -> None:
+        column = self._displayed_column
+        if column is None or source_row == target_row:
+            return
+        entries = self._drafts[column]
+        if not (0 <= source_row < len(entries) and 0 <= target_row < len(entries)):
+            return
+        source = entries[source_row]
+        self._save_undo_state()
+        start, end = sorted((source_row, target_row))
+        for row in range(start, end + 1):
+            previous = entries[row]
+            entries[row] = MappingEntry(
+                previous.source_value,
+                previous.source_display,
+                previous.destination if blank else source.destination,
+                source.convert_to_blank if blank else False,
+                previous.source_is_blank,
+            )
+        self._displayed_column = None
+        self._show_column(column)
+
     def _save_undo_state(self) -> None:
         self._undo_history.append(self._copy_drafts())
         self._redo_history.clear()
@@ -364,8 +725,25 @@ class MappingEditor(QWidget):
     def _restore_drafts(self, drafts: dict[str, list[MappingEntry]]) -> None:
         active_column = self._displayed_column
         self._drafts = {column: list(entries) for column, entries in drafts.items()}
+        self.column_list.blockSignals(True)
+        self.column_list.clear()
+        for column in self._drafts:
+            self._add_column_item(column)
+        selected_row = next(
+            (
+                row
+                for row in range(self.column_list.count())
+                if self.column_list.item(row).data(Qt.ItemDataRole.UserRole) == active_column
+            ),
+            0 if self.column_list.count() else -1,
+        )
+        self.column_list.setCurrentRow(selected_row)
+        self.column_list.blockSignals(False)
         self._displayed_column = None
-        self._show_column(active_column or "")
+        selected = self.column_list.currentItem()
+        self._show_column(
+            selected.data(Qt.ItemDataRole.UserRole) if selected else ""
+        )
         self._update_history_buttons()
 
     def _update_history_buttons(self) -> None:
@@ -377,9 +755,17 @@ class MappingEditor(QWidget):
         self._store_displayed_column()
 
     def _validate(self) -> None:
-        validation = validate_mappings(self.mappings())
+        mappings = self.mappings()
+        validation = validate_mappings(mappings)
         if validation.is_valid:
-            self.summary.setText("Mappings are complete. Review them in the preview before applying.")
+            entries = [entry for column_entries in mappings.values() for entry in column_entries]
+            keep_count = sum(entry.is_keep_original for entry in entries)
+            blank_count = sum(entry.convert_to_blank for entry in entries)
+            recode_count = len(entries) - keep_count - blank_count
+            self.summary.setText(
+                f"{recode_count:,} value(s) to recode · {blank_count:,} to blank · "
+                f"{keep_count:,} will keep their original value."
+            )
             self.continue_button.setEnabled(True)
             return
         self.summary.setText(

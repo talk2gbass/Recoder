@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QSettings, Qt, Slot
+from PySide6.QtCore import QEvent, QSettings, QTimer, Qt, Slot
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -13,7 +13,9 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPushButton,
+    QScrollBar,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -76,7 +78,56 @@ class MainWindow(QMainWindow):
 
         self._build_sidebar(shell)
         self._build_main_area(shell)
+        self.workspace_scroll_tracker = QScrollBar(Qt.Orientation.Vertical, central_widget)
+        self.workspace_scroll_tracker.setObjectName("workspaceScrollTracker")
+        self.workspace_scroll_tracker.setFixedWidth(9)
+        self.workspace_scroll_tracker.setToolTip("Vertical position in the current workspace")
+        shell.addWidget(self.workspace_scroll_tracker)
+        self._scroll_source: QScrollBar | None = None
         self._set_style()
+        for label in self.findChildren(QLabel):
+            flags = label.textInteractionFlags()
+            label.setTextInteractionFlags(flags | Qt.TextInteractionFlag.TextSelectableByMouse)
+
+    def _toggle_mapping_focus(self) -> None:
+        focused = not self.sidebar.isHidden()
+        self.sidebar.setVisible(not focused)
+        self.topbar.setVisible(not focused)
+        self.step_kicker.setVisible(not focused)
+        self.workspace_heading.setVisible(not focused)
+        self.workspace_message.setVisible(not focused)
+        self.footer.setVisible(not focused)
+        self.content_layout.setContentsMargins(0, 4 if focused else 24, 0, 4 if focused else 16)
+        self.content_layout.setSpacing(4 if focused else 12)
+        self.mapping_editor.focus_button.setText("Exit focus" if focused else "Focus work area")
+
+    def _sync_scroll_tracker(self, step: int) -> None:
+        if self._scroll_source is not None:
+            try:
+                self._scroll_source.valueChanged.disconnect(self.workspace_scroll_tracker.setValue)
+                self._scroll_source.rangeChanged.disconnect(self.workspace_scroll_tracker.setRange)
+                self.workspace_scroll_tracker.valueChanged.disconnect(self._scroll_source.setValue)
+            except RuntimeError:
+                pass
+        sources = {
+            1: self.column_selector.column_list.verticalScrollBar(),
+            2: self.value_viewer.value_table.verticalScrollBar(),
+            3: self.mapping_editor.mapping_table.verticalScrollBar(),
+            4: self.mapping_preview.table.verticalScrollBar(),
+        }
+        self._scroll_source = sources.get(step)
+        if self._scroll_source is None:
+            self.workspace_scroll_tracker.setRange(0, 0)
+            self.workspace_scroll_tracker.setValue(0)
+            return
+        self._scroll_source.rangeChanged.connect(self.workspace_scroll_tracker.setRange)
+        self._scroll_source.valueChanged.connect(self.workspace_scroll_tracker.setValue)
+        self.workspace_scroll_tracker.valueChanged.connect(self._scroll_source.setValue)
+        self.workspace_scroll_tracker.setRange(
+            self._scroll_source.minimum(), self._scroll_source.maximum()
+        )
+        self.workspace_scroll_tracker.setPageStep(self._scroll_source.pageStep())
+        self.workspace_scroll_tracker.setValue(self._scroll_source.value())
 
     def showEvent(self, event: QEvent) -> None:
         super().showEvent(event)
@@ -96,15 +147,14 @@ class MainWindow(QMainWindow):
             illustration.set_animation_enabled(
                 self._current_step == 0
                 and self.isVisible()
-                and self.isActiveWindow()
                 and not self.isMinimized()
             )
 
     def _build_sidebar(self, shell: QHBoxLayout) -> None:
-        sidebar = QFrame()
-        sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(224)
-        layout = QVBoxLayout(sidebar)
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setFixedWidth(188)
+        layout = QVBoxLayout(self.sidebar)
         layout.setContentsMargins(18, 22, 18, 18)
         layout.setSpacing(10)
 
@@ -173,18 +223,18 @@ class MainWindow(QMainWindow):
         privacy_layout.addWidget(privacy_copy)
         layout.addWidget(privacy_card)
 
-        shell.addWidget(sidebar)
+        shell.addWidget(self.sidebar)
 
     def _build_main_area(self, shell: QHBoxLayout) -> None:
         main_area = QWidget()
         main_area.setObjectName("mainArea")
         main_layout = QVBoxLayout(main_area)
-        main_layout.setContentsMargins(26, 0, 26, 0)
+        main_layout.setContentsMargins(16, 0, 16, 0)
         main_layout.setSpacing(0)
 
-        topbar = QFrame()
-        topbar.setObjectName("topbar")
-        topbar_layout = QHBoxLayout(topbar)
+        self.topbar = QFrame()
+        self.topbar.setObjectName("topbar")
+        topbar_layout = QHBoxLayout(self.topbar)
         topbar_layout.setContentsMargins(0, 12, 0, 12)
         topbar_layout.setSpacing(12)
 
@@ -198,7 +248,7 @@ class MainWindow(QMainWindow):
         open_button.clicked.connect(self._choose_dataset)
         topbar_layout.addWidget(self.dataset_context, 1)
         topbar_layout.addWidget(open_button)
-        main_layout.addWidget(topbar)
+        main_layout.addWidget(self.topbar)
 
         content = QWidget()
         content_layout = QVBoxLayout(content)
@@ -234,6 +284,7 @@ class MainWindow(QMainWindow):
         self.mapping_editor.back_button.hide()
         self.mapping_editor.continue_button.hide()
         self.mapping_editor.validate_button.clicked.connect(self._sync_mapping_footer)
+        self.mapping_editor.focus_button.clicked.connect(self._toggle_mapping_focus)
         self.inspection_stack.addWidget(self.mapping_editor)
 
         self.mapping_preview = MappingPreview()
@@ -244,9 +295,9 @@ class MainWindow(QMainWindow):
         content_layout.addWidget(self.inspection_stack, 1)
         main_layout.addWidget(content, 1)
 
-        footer = QFrame()
-        footer.setObjectName("footer")
-        footer_layout = QHBoxLayout(footer)
+        self.footer = QFrame()
+        self.footer.setObjectName("footer")
+        footer_layout = QHBoxLayout(self.footer)
         footer_layout.setContentsMargins(0, 12, 0, 12)
         footer_layout.setSpacing(10)
         self.status = QLabel("Ready. Dataset files stay on this computer.")
@@ -262,7 +313,7 @@ class MainWindow(QMainWindow):
         self.footer_primary.clicked.connect(self._continue_from_footer)
         footer_layout.addWidget(self.footer_primary)
 
-        main_layout.addWidget(footer)
+        main_layout.addWidget(self.footer)
         shell.addWidget(main_area, 1)
 
     def _build_welcome_page(self) -> QWidget:
@@ -327,6 +378,38 @@ class MainWindow(QMainWindow):
     def _set_style(self) -> None:
         self.setStyleSheet(
             """
+            QMessageBox, QInputDialog, QFileDialog {
+                background-color: #ffffff; color: #24364b;
+            }
+            QMessageBox QLabel, QInputDialog QLabel, QFileDialog QLabel {
+                background-color: transparent; color: #24364b;
+            }
+            QDialog QPushButton, QMessageBox QPushButton, QInputDialog QPushButton,
+            QFileDialog QPushButton, QDialogButtonBox QPushButton {
+                background: #ffffff; color: #334a64; border: 1px solid #cbd7e4;
+                border-radius: 6px; padding: 7px 12px; min-height: 22px;
+            }
+            QDialog QPushButton:hover, QMessageBox QPushButton:hover,
+            QInputDialog QPushButton:hover, QFileDialog QPushButton:hover,
+            QDialogButtonBox QPushButton:hover {
+                background: #eef5fb; border-color: #9db8d3;
+            }
+            QDialog QLineEdit, QDialog QPlainTextEdit, QDialog QComboBox,
+            QFileDialog QLineEdit, QFileDialog QComboBox {
+                background: #ffffff; color: #1b2a3e; border: 1px solid #d4deea;
+                border-radius: 6px; selection-background-color: #2864a5;
+                selection-color: #ffffff;
+            }
+            QDialog QComboBox QAbstractItemView, QFileDialog QAbstractItemView {
+                background: #ffffff; color: #24364b; selection-background-color: #e4effa;
+                selection-color: #172b45;
+            }
+            QMenu {
+                background: #ffffff; color: #24364b; border: 1px solid #cbd7e4;
+                padding: 4px;
+            }
+            QMenu::item { background: transparent; color: #24364b; padding: 6px 20px; }
+            QMenu::item:selected { background: #e4effa; color: #172b45; }
             QMainWindow, QWidget#appSurface, QWidget#mainArea { background: #f3f6fa; }
             QFrame#sidebar { background: #14263e; border: none; }
             QLabel#brandMark {
@@ -394,6 +477,20 @@ class MainWindow(QMainWindow):
                 color: #26364b; gridline-color: #edf1f6; border: 1px solid #e0e7ef;
                 border-radius: 8px; selection-background-color: #e4effa; selection-color: #172b45;
             }
+            QLineEdit#mappingDestination {
+                background: transparent; border: none; border-radius: 0;
+                padding: 0 10px; min-height: 30px;
+            }
+            QLineEdit#mappingDestination:focus { border: none; background: #ffffff; }
+            QPushButton#mappingFillHandle {
+                background: #eef3f8; color: #77899e; border: none; border-left: 1px solid #e0e7ef;
+                border-radius: 0; padding: 0; min-height: 0;
+            }
+            QPushButton#mappingFillHandle:hover { background: #dfeaf5; color: #2864a5; }
+            QFrame#mappingFillPreview {
+                background: rgba(62, 153, 235, 55);
+                border: 1px dashed #3986c8; border-radius: 3px;
+            }
             QListWidget, QListView {
                 background: #ffffff; alternate-background-color: #f8fafc; color: #26364b;
                 border: 1px solid #e0e7ef; border-radius: 8px; padding: 4px;
@@ -401,6 +498,7 @@ class MainWindow(QMainWindow):
             }
             QListView:focus { border: 1px solid #e0e7ef; outline: none; }
             QListView::item:focus { outline: none; border: none; }
+            QListWidget#mappingColumnList::item { padding: 0px; margin: 0px; }
             QListWidget::item, QListView::item { padding: 7px 9px; border-radius: 5px; }
             QListView#columnList::item { padding-top: 3px; padding-bottom: 3px; }
             QListWidget::item:selected, QListView::item:selected { background: #e6f0fb; color: #174d83; }
@@ -412,6 +510,11 @@ class MainWindow(QMainWindow):
             QCheckBox { color: #334a64; spacing: 7px; }
             QLineEdit#columnSearch { padding: 4px 9px; }
             QPushButton#compactColumnAction { padding: 4px 9px; min-height: 18px; }
+            QPushButton#removeMappedColumn {
+                background: transparent; color: #728197; border: 1px solid #dfe6ee;
+                border-radius: 5px; padding: 2px 6px; min-height: 16px; font-size: 10px;
+            }
+            QPushButton#removeMappedColumn:hover { color: #9c3434; background: #fff2f1; border-color: #edc9c6; }
             QSplitter::handle { background: #e8edf3; }
 
             QPushButton {
@@ -428,6 +531,17 @@ class MainWindow(QMainWindow):
             QPushButton:disabled { background: #e5eaf0; color: #98a5b4; border-color: #e5eaf0; }
 
             QFrame#footer { background: #ffffff; border: none; border-top: 1px solid #dfe6ee; }
+            QScrollBar#workspaceScrollTracker:vertical {
+                background: #e3eaf2; width: 8px; margin: 0px; border: none;
+            }
+            QScrollBar#workspaceScrollTracker::handle:vertical {
+                background: #4a89c5; min-height: 28px; border-radius: 4px;
+            }
+            QScrollBar#workspaceScrollTracker::handle:vertical:hover { background: #2864a5; }
+            QScrollBar#workspaceScrollTracker::add-line:vertical,
+            QScrollBar#workspaceScrollTracker::sub-line:vertical { height: 0px; border: none; }
+            QScrollBar#workspaceScrollTracker::add-page:vertical,
+            QScrollBar#workspaceScrollTracker::sub-page:vertical { background: transparent; }
             """
         )
 
@@ -451,6 +565,7 @@ class MainWindow(QMainWindow):
         self.workspace_heading.setText(heading)
         self.workspace_message.setText(message)
         self.inspection_stack.setCurrentIndex(step)
+        self._sync_scroll_tracker(step)
         self._sync_welcome_animation()
 
         self.footer_back.setEnabled(step > 0)
@@ -472,6 +587,12 @@ class MainWindow(QMainWindow):
         if step == 1:
             self.content_layout.setContentsMargins(0, 12, 0, 8)
             self.content_layout.setSpacing(7)
+        elif step == 3:
+            self.content_layout.setContentsMargins(0, 8, 0, 6)
+            self.content_layout.setSpacing(7)
+            self.mapping_editor.splitter.setSizes(
+                [160, max(500, self.inspection_stack.width() - 180)]
+            )
         else:
             self.content_layout.setContentsMargins(0, 24, 0, 16)
             self.content_layout.setSpacing(12)
@@ -543,7 +664,9 @@ class MainWindow(QMainWindow):
         )
         worker.failed.connect(lambda error: self._fail_processing(dialog, error))
         worker.finished.connect(self._on_processing_worker_finished)
-        worker.start()
+        # Let the modal progress view paint and its spinner tick before a worker
+        # can finish and close the dialog, even for very small datasets.
+        QTimer.singleShot(80, worker.start)
         dialog.exec()
         if self._processing_dialog is dialog:
             self._processing_dialog = None
@@ -680,6 +803,20 @@ class MainWindow(QMainWindow):
     def _save_processed_dataset(self) -> None:
         """Apply validated rules to a copy and ask where to save that copy."""
         if self.dataset is None:
+            return
+        warning = QMessageBox(self)
+        warning.setIcon(QMessageBox.Icon.Warning)
+        warning.setWindowTitle("Save processed dataset")
+        warning.setText("The processed dataset will be saved without its mapping rules.")
+        warning.setInformativeText(
+            "To keep a reproducible record of your recoding, save or copy the mapping rules as JSON or Markdown from the review screen before continuing."
+        )
+        warning.setStandardButtons(
+            QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Yes
+        )
+        warning.button(QMessageBox.StandardButton.Yes).setText("Continue")
+        warning.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        if warning.exec() != QMessageBox.StandardButton.Yes:
             return
         source = self.dataset.path
         file_name, _ = QFileDialog.getSaveFileName(

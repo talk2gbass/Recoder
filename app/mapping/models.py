@@ -19,12 +19,19 @@ class MappingEntry:
 
     @property
     def is_complete(self) -> bool:
-        return self.convert_to_blank or bool(self.destination.strip())
+        return self.is_keep_original or self.convert_to_blank or bool(self.destination.strip())
+
+    @property
+    def is_keep_original(self) -> bool:
+        """An empty replacement with no blank conversion is a pass-through value."""
+        return not self.convert_to_blank and not self.destination.strip()
 
     @property
     def output_value(self) -> str | int | float | None:
         if self.convert_to_blank:
             return None
+        if self.is_keep_original:
+            return self.source_value
         return coerce_recoded_value(self.destination)
 
 

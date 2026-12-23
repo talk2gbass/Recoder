@@ -78,6 +78,7 @@ class ValueViewer(QWidget):
         )
         self.value_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.value_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.value_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.value_table.setAlternatingRowColors(True)
         self.value_table.verticalHeader().setVisible(False)
         self.value_table.horizontalHeader().setStretchLastSection(True)

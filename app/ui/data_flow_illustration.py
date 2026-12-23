@@ -47,7 +47,6 @@ class DataFlowIllustration(QWidget):
         should_run = (
             self._animation_requested
             and self.isVisible()
-            and self.window().isActiveWindow()
         )
         if should_run and not self._timer.isActive():
             self._timer.start()
@@ -55,7 +54,7 @@ class DataFlowIllustration(QWidget):
             self._timer.stop()
 
     def _advance_animation(self) -> None:
-        if not self._animation_requested or not self.isVisible() or not self.window().isActiveWindow():
+        if not self._animation_requested or not self.isVisible():
             self._timer.stop()
             return
         # Keep time unwrapped: the layered wave components should not all snap

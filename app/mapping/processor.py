@@ -49,6 +49,11 @@ def apply_mappings(
         output = source.copy()
         column_changes = 0
         for entry in entries:
+            if entry.is_keep_original:
+                completed_rules += 1
+                if progress_callback is not None and total_rules:
+                    progress_callback(round(completed_rules * 100 / total_rules))
+                continue
             mask = _matching_mask(source, entry)
             count = int(mask.sum())
             if count:

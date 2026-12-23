@@ -93,6 +93,7 @@ class ColumnSelector(QWidget):
 
         self.column_list = RowToggleListView()
         self.column_list.setObjectName("columnList")
+        self.column_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.column_list.setModel(self._proxy_model)
         self.column_list.setUniformItemSizes(True)
         self.column_list.setAlternatingRowColors(True)

@@ -6,13 +6,13 @@ from app.mapping.models import MappingEntry, coerce_recoded_value, validate_mapp
 
 
 class MappingModelTests(unittest.TestCase):
-    def test_empty_destination_is_unfinished_not_blank(self) -> None:
+    def test_empty_destination_keeps_original_value(self) -> None:
         validation = validate_mappings(
             {"sex": [MappingEntry("Male", "Male", "")]}
         )
 
-        self.assertFalse(validation.is_valid)
-        self.assertEqual(validation.unmapped_count, 1)
+        self.assertTrue(validation.is_valid)
+        self.assertEqual(validation.unmapped_count, 0)
 
     def test_explicit_blank_mapping_is_complete(self) -> None:
         entry = MappingEntry("Unknown", "Unknown", "", convert_to_blank=True)

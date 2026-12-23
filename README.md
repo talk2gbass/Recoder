@@ -60,4 +60,3 @@ Download `Recoder.exe` from the [latest GitHub Release](https://github.com/talk2
 ## License
 
 See [LICENSE](LICENSE).
-

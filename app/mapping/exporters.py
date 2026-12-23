@@ -45,6 +45,7 @@ def mapping_to_json(
             {
                 "column": column,
                 "comment": column_comments.get(column),
+                "unlisted_value_behavior": "keep_original",
                 "rules": [
                     {
                         "original_value": (
@@ -53,9 +54,11 @@ def mapping_to_json(
                         "recoded_value": _json_scalar(entry.output_value),
                     }
                     for entry in entries
+                    if not entry.is_keep_original
                 ],
             }
             for column, entries in mappings.items()
+            if any(not entry.is_keep_original for entry in entries)
         ],
     }
     return json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
@@ -73,14 +76,20 @@ def mapping_to_markdown(
 ) -> str:
     """Return a readable, column-by-column mapping document."""
     column_comments = comments or {}
+    mapped_columns = {
+        column: [entry for entry in entries if not entry.is_keep_original]
+        for column, entries in mappings.items()
+        if any(not entry.is_keep_original for entry in entries)
+    }
     lines = [
         "# Recoder Mapping",
         "",
         f"**Source file:** `{source_file}`",
-        f"**Columns:** {len(mappings):,}",
+        f"**Columns:** {len(mapped_columns):,}",
+        "**Unlisted values:** Keep their original value.",
         "",
     ]
-    for column, entries in mappings.items():
+    for column, entries in mapped_columns.items():
         comment = column_comments.get(column)
         comment_text = "No comment provided." if comment is None else _markdown_cell(comment.strip())
         lines.extend(

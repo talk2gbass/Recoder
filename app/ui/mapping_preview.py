@@ -47,6 +47,7 @@ class MappingPreview(QWidget):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setStretchLastSection(True)
@@ -77,9 +78,17 @@ class MappingPreview(QWidget):
             (column, entry)
             for column, entries in mappings.items()
             for entry in entries
+            if not entry.is_keep_original
         ]
+        mapped_columns = {
+            column for column, entries in mappings.items()
+            if any(not entry.is_keep_original for entry in entries)
+        }
         self.table.setRowCount(len(rows))
         blank_count = 0
+        retained_count = sum(
+            1 for entries in mappings.values() for entry in entries if entry.is_keep_original
+        )
         for row, (column, entry) in enumerate(rows):
             output = entry.output_value
             if output is None:
@@ -91,11 +100,12 @@ class MappingPreview(QWidget):
             self.table.setItem(row, 0, column_item)
             self.table.setItem(row, 1, QTableWidgetItem(entry.source_display))
             self.table.setItem(row, 2, QTableWidgetItem(str(output)))
-        comment_count = sum(bool(self._comments.get(column)) for column in mappings)
+        comment_count = sum(bool(self._comments.get(column)) for column in mapped_columns)
         comment_label = "column comment" if comment_count == 1 else "column comments"
         self.summary.setText(
-            f"{len(rows):,} mapping rule(s) across {len(mappings):,} column(s); "
+            f"{len(rows):,} mapping rule(s) across {len(mapped_columns):,} column(s); "
             f"{blank_count:,} value(s) will become blank/missing; "
+            f"{retained_count:,} value(s) will keep their original value; "
             f"{comment_count:,} {comment_label} included in exports."
         )
 
@@ -105,6 +115,10 @@ class MappingPreview(QWidget):
         dialog = QDialog(self)
         dialog.setWindowTitle(action)
         dialog.setModal(True)
+        dialog.setStyleSheet(
+            "QDialog { background: #ffffff; color: #24364b; }"
+            "QDialog QLabel { background: transparent; color: #24364b; }"
+        )
 
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(20, 18, 20, 16)
