@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from PySide6.QtCore import Qt, QPoint, QSize, QItemSelectionModel, QPropertyAnimation
+from PySide6.QtCore import Qt, QPoint, QSize, QEvent, QItemSelectionModel, QPropertyAnimation
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -354,6 +354,16 @@ class MappingEditor(QWidget):
         item = self.column_list.item(row) if row >= 0 else None
         self._show_column(item.data(Qt.ItemDataRole.UserRole) if item else "")
 
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            column = watched.property("mappingColumnName")
+            for row in range(self.column_list.count()):
+                item = self.column_list.item(row)
+                if item.data(Qt.ItemDataRole.UserRole) == column:
+                    self.column_list.setCurrentItem(item)
+                    break
+        return super().eventFilter(watched, event)
+
     def _add_column_item(self, column: str) -> None:
         item = QListWidgetItem()
         item.setData(Qt.ItemDataRole.UserRole, column)
@@ -370,6 +380,11 @@ class MappingEditor(QWidget):
         name_label = QLabel(column)
         name_label.setMinimumWidth(0)
         name_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        for widget in (row, name_label):
+            widget.setProperty("mappingColumnName", column)
+            widget.installEventFilter(self)
+            widget.setCursor(Qt.CursorShape.PointingHandCursor)
+        remove_button.setCursor(Qt.CursorShape.PointingHandCursor)
         row_layout.addWidget(remove_button)
         row_layout.addWidget(name_label, 1)
         row.setFixedHeight(31)

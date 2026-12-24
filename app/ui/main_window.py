@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QSettings, QTimer, Qt, Slot
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -64,8 +65,18 @@ class MainWindow(QMainWindow):
         self._processing_worker: ProcessingWorker | None = None
         self._processing_dialog: ProcessingDialog | None = None
         self.step_buttons: list[QPushButton] = []
+        QApplication.instance().installEventFilter(self)
         self._build_ui()
         self._activate_step(0)
+
+    def eventFilter(self, watched, event):
+        if isinstance(watched, QPushButton) and event.type() in (
+            QEvent.Type.Enter, QEvent.Type.EnabledChange, QEvent.Type.Polish
+        ):
+            watched.setCursor(
+                Qt.CursorShape.PointingHandCursor if watched.isEnabled() else Qt.CursorShape.ArrowCursor
+            )
+        return super().eventFilter(watched, event)
 
     def _build_ui(self) -> None:
         central_widget = QWidget(self)
